@@ -1,0 +1,186 @@
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { ActivityIndicator, Animated, Easing, Keyboard, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { colors } from '../../theme';
+import { followUpChoice, isStreetAddress, loadStations, stationMatches, transitUrl, type Destination } from './destinations';
+
+type Turn = { question: string; answer: string; place?: Destination; choices?: Destination[] };
+type Props = { availableHeight: number; onDestination: (place: Destination | null) => void };
+
+export function TripPlanner({ availableHeight, onDestination }: Props) {
+  const [draft, setDraft] = useState('');
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [linkError, setLinkError] = useState(false);
+  const sending = useRef(false);
+  const history = useRef<ComponentRef<typeof ScrollView>>(null);
+  const progress = useRef(new Animated.Value(0)).current;
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const editingTrip = useRef(false);
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', () => {
+      if (input.current?.isFocused()) {
+        editingTrip.current = true;
+        setExpanded(true);
+      }
+    });
+    const hidden = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => {
+      if (editingTrip.current) {
+        editingTrip.current = false;
+        if (!sending.current) setExpanded(false);
+      }
+    });
+    return () => { shown.remove(); hidden.remove(); };
+  }, []);
+  useEffect(() => {
+    const transition = Animated.timing(progress, {
+      toValue: expanded ? 1 : 0,
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    transition.start();
+    return () => transition.stop();
+  }, [expanded, progress]);
+  const panelHeight = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [120, Math.max(120, availableHeight / 2)],
+  });
+  const latest = turns[turns.length - 1];
+
+  function respond(turn: Turn) {
+    setTurns(previous => [...previous, turn]);
+    onDestination(turn.place ?? null);
+  }
+
+  async function send(message = draft, chosen?: Destination) {
+    const question = message.trim();
+    if (!question || sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setDraft('');
+    setLinkError(false);
+    setExpanded(true);
+    editingTrip.current = false;
+    Keyboard.dismiss();
+    try {
+      const selected = chosen ?? followUpChoice(question, latest?.choices ?? []);
+      if (selected) {
+        respond({ question, answer: `Marqué ${selected.name} en el mapa.`, place: selected });
+        return;
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 24000);
+      let guidance: { answer: string; destination: string };
+      try {
+        const response = await fetch('https://orientacion-bogota-production.up.railway.app/chat', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question, previous: turns.slice(-2).map(({ question, answer }) => ({ question, answer })) }),
+          signal: controller.signal,
+        });
+        if (response.status === 429) {
+          respond({ question, answer: 'Se alcanzó el límite temporal de consultas. Inténtalo más tarde.' });
+          return;
+        }
+        if (!response.ok) throw new Error('unavailable');
+        guidance = await response.json();
+        if (typeof guidance.answer !== 'string' || typeof guidance.destination !== 'string') throw new Error('invalid response');
+      } finally { clearTimeout(timer); }
+      const text = guidance.destination;
+      if (!text) {
+        respond({ question, answer: guidance.answer });
+        return;
+      }
+      let place: Destination | undefined;
+      if (!isStreetAddress(text)) {
+        let stations: Destination[] = [];
+        try { stations = await loadStations(); } catch { /* Keep the named destination for directions. */ }
+        const matches = stationMatches(text, stations);
+        if (matches.length > 1) {
+          const answer = matches.length > 4
+            ? 'Hay varias coincidencias. ¿Es alguna de estas o puedes precisar el nombre?'
+            : 'Encontré varias estaciones. ¿A cuál quieres ir?';
+          respond({ question, answer, choices: matches.slice(0, 4) });
+          return;
+        }
+        place = matches[0];
+      }
+      respond({ question, answer: guidance.answer, place: place ?? { name: text } });
+    } catch {
+      respond({ question, answer: 'No pude conectar con el asistente. Vuelve a intentarlo en un momento.' });
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function directions(place: Destination) {
+    setLinkError(false);
+    try { await Linking.openURL(transitUrl(place)); } catch { setLinkError(true); }
+  }
+
+  return (
+    <Animated.View style={[styles.panel, { height: panelHeight }]}>
+      <View style={styles.heading}>
+        <Text accessibilityRole="header" style={styles.title}>Planea tu viaje</Text>
+        {(expanded || busy || turns.length > 0) && <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+          onPress={() => { editingTrip.current = false; if (expanded) Keyboard.dismiss(); setExpanded(!expanded); }} style={styles.textButton}>
+          <Text style={styles.secondary}>{expanded ? 'Ocultar chat' : busy ? 'Ver chat' : 'Ver respuesta'}</Text>
+        </Pressable>}
+      </View>
+      <View style={styles.composer}>
+        <TextInput ref={input} accessibilityLabel="Mensaje para planear tu viaje" value={draft} onChangeText={setDraft}
+          maxLength={200} placeholder={latest?.choices && expanded ? 'Responde o precisa el nombre…' : '¿A dónde quieres ir?'}
+          placeholderTextColor={colors.muted} style={styles.input} returnKeyType="send"
+          onSubmitEditing={() => send()} onFocus={() => { editingTrip.current = true; setExpanded(true); }} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Enviar mensaje"
+          accessibilityState={{ disabled: busy || !draft.trim(), busy }} disabled={busy || !draft.trim()}
+          onPress={() => send()} style={[styles.send, !draft.trim() && !busy && styles.inactive]}>
+          {busy ? <ActivityIndicator color={colors.paper} /> : <Text style={styles.sendText}>Enviar</Text>}
+        </Pressable>
+      </View>
+      {busy && expanded && <Text accessibilityLiveRegion="polite" style={styles.secondary}>Buscando una respuesta…</Text>}
+      {expanded && turns.length > 0 &&
+        <ScrollView ref={history} style={{ flex: 1 }}
+          keyboardShouldPersistTaps="handled" contentContainerStyle={styles.history}
+          onContentSizeChange={() => history.current?.scrollToEnd({ animated: false })}>
+          {turns.map((turn, i) => (
+            <View key={i} style={styles.exchange}>
+              <Text style={styles.question}>{turn.question}</Text>
+              <Text accessibilityLiveRegion="polite" style={styles.answer}>{turn.answer}</Text>
+              {turn === latest && turn.choices?.map((choice, index) => (
+                <Pressable key={index} accessibilityRole="button" disabled={busy} style={styles.choice}
+                  onPress={() => send(choice.name, choice)}>
+                  <Text style={styles.actionLabel}>{index + 1}. {choice.name}{choice.corridor ? ' · ' + choice.corridor : ''}</Text>
+                </Pressable>
+              ))}
+              {turn === latest && turn.place &&
+                <Pressable accessibilityRole="link" style={styles.choice} onPress={() => directions(turn.place!)}>
+                  <Text style={styles.actionLabel}>Ver viaje en Google Maps</Text>
+                </Pressable>}
+            </View>
+          ))}
+          {linkError && <Text accessibilityRole="alert" style={styles.answer}>No se pudo abrir Google Maps. Vuelve a intentarlo.</Text>}
+        </ScrollView>}
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  panel: { backgroundColor: '#FFFFFF', overflow: 'hidden', paddingHorizontal: 16, paddingBottom: 10, paddingTop: 7, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.line, gap: 6 },
+  heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 36 },
+  title: { fontSize: 22, fontWeight: '600', letterSpacing: -0.6, color: colors.ink },
+  textButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  secondary: { color: colors.muted, fontSize: 14 },
+  history: { paddingVertical: 4, gap: 14 },
+  exchange: { gap: 6 },
+  question: { alignSelf: 'flex-end', maxWidth: '90%', borderRadius: 12, overflow: 'hidden', backgroundColor: '#E9E9E1', paddingVertical: 7, paddingHorizontal: 12, fontSize: 15, color: colors.ink },
+  answer: { color: colors.ink, fontSize: 15, lineHeight: 21 },
+  choice: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  actionLabel: { fontWeight: '600', fontSize: 15, color: colors.accent },
+  composer: { flexDirection: 'row', alignItems: 'center', padding: 4, borderWidth: 1, borderColor: colors.line, borderRadius: 15 },
+  input: { flex: 1, minHeight: 46, paddingHorizontal: 10, color: colors.ink, fontSize: 16 },
+  send: { minHeight: 44, minWidth: 65, paddingHorizontal: 10, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.ink, borderRadius: 11 },
+  inactive: { backgroundColor: colors.muted },
+  sendText: { fontSize: 15, fontWeight: '600', color: colors.paper },
+});

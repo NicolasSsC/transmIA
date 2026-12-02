@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "Taller",
+    "slug": "taller-movil",
+    "version": "0.1.0",
+    "userInterfaceStyle": "light",
+    "platforms": ["android", "ios"],
+    "android": { "softwareKeyboardLayoutMode": "resize" }
+  }
+}

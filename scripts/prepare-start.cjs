@@ -3,7 +3,7 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
 if (!existsSync(path.join(__dirname, '../node_modules/expo/bin/cli'))) {
-  const manager = require('../package.json').packageManager;
+  const manager = 'pnpm@12.11.2';
   const cli = process.env.npm_execpath;
   const args = path.basename(cli).startsWith('pnpm')
     ? ['install', '--frozen-lockfile']

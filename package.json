@@ -7,6 +7,8 @@
   },
   "main": "index.ts",
   "scripts": {
+    "backend": "node backend/transmilenio/server.mjs",
+    "backend:test": "node --test backend/transmilenio/service.test.mjs",
     "prestart": "node scripts/prepare-start.cjs",
     "start": "expo start",
     "android": "expo start --android",

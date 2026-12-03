@@ -1,3 +1,4 @@
+import { getTransit, type Station } from '../../services/transit';
 import type { LatLng } from 'react-native-maps';
 
 export type Destination = { name: string; coordinate?: LatLng; corridor?: string };
@@ -54,35 +55,10 @@ export function transitUrl(place: Destination) {
   return 'https://www.google.com/maps/dir/?api=1&travelmode=transit&destination=' + encodeURIComponent(value);
 }
 
-type StationRecord = {
-  attributes?: { NOMBRE_EST?: string; TRONCAL?: string };
-  geometry?: { x?: number; y?: number };
-};
-
-let catalog: Destination[] | undefined;
-
 export async function loadStations(): Promise<Destination[]> {
-  if (catalog) return catalog;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const layer = 'https://serviciosgis.catastrobogota.gov.co/arcgis/rest/services/Mapa_Referencia/Mapa_Referencia/MapServer/9/query';
-    const response = await fetch(layer + '?where=1%3D1&outFields=NOMBRE_EST%2CTRONCAL&returnGeometry=true&outSR=4326&f=json', { signal: controller.signal });
-    if (!response.ok) throw new Error('station catalog unavailable');
-    const data: { features?: StationRecord[] } = await response.json();
-    const stations: Destination[] = [];
-    for (const record of data.features ?? []) {
-      const name = record.attributes?.NOMBRE_EST?.trim();
-      const x = record.geometry?.x;
-      const y = record.geometry?.y;
-      if (name && typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
-        stations.push({ name, corridor: record.attributes?.TRONCAL, coordinate: { latitude: y, longitude: x } });
-      }
-    }
-    if (!stations.length) throw new Error('empty station catalog');
-    catalog = stations.sort((a, b) => a.name.localeCompare(b.name, 'es'));
-    return catalog;
-  } finally {
-    clearTimeout(timer);
-  }
+  const result = await getTransit<Station[]>('stations');
+  return result.data.map(station => ({
+    name: station.name,
+    coordinate: { latitude: station.latitude, longitude: station.longitude },
+  })).sort((a, b) => a.name.localeCompare(b.name, 'es'));
 }

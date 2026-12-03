@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import MapView, { Marker } from 'react-native-maps';
+import MapView from 'react-native-maps';
 import { colors } from '../../theme';
-import { bogotaRegion } from './bogota';
+import { TransitMap } from './TransitMap';
 import { TripPlanner } from '../trip/TripPlanner';
 import type { Destination } from '../trip/destinations';
 
@@ -29,10 +29,7 @@ export function MapScreen({ signedIn, onAccount }: Props) {
             <Text style={styles.link}>{signedIn ? 'Mi cuenta' : 'Iniciar sesión'}</Text>
           </Pressable>
         </View>
-        <MapView ref={map} style={styles.map} initialRegion={bogotaRegion}
-          showsCompass showsMyLocationButton={false} toolbarEnabled={false}>
-          {destination?.coordinate && <Marker coordinate={destination.coordinate} title={destination.name} description="Destino" pinColor={colors.ink} />}
-        </MapView>
+        <TransitMap mapRef={map} destination={destination} />
         <TripPlanner availableHeight={availableHeight} onDestination={showDestination} />
       </View>
     </KeyboardAvoidingView>
@@ -43,7 +40,6 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.paper },
   header: { paddingHorizontal: 18, paddingVertical: 6, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { color: colors.ink, fontSize: 28, letterSpacing: -1, fontWeight: '600' },
-  map: { flex: 1 },
   control: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12 },
   link: { color: colors.ink, fontSize: 16, fontWeight: '500' },
 });

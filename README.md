@@ -1,5 +1,9 @@
 # transmIA
 
+## API de TransMilenio
+
+Ejecuta `pnpm backend` para iniciar la API en `http://localhost:3001`. Incluye búsqueda de rutas y estaciones, estaciones cercanas, trazados GeoJSON y posiciones de buses mediante los servicios públicos de Bus Tracking. Consulta [endpoints, fuentes y configuración](backend/transmilenio/README.md). Ejecuta `pnpm backend:test` para verificar el adaptador.
+
 App de Android e iOS con Expo SDK 58, React Native y TypeScript. Abre directamente en el mapa de Bogotá. Puedes desplazarte, hacer zoom y escribir el destino en «Planea tu viaje».
 
 ## Ejecutar en desarrollo

@@ -10,13 +10,22 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
+  const [visibleCharacters, setVisibleCharacters] = useState(0);
+  const [pendingQuestion, setPendingQuestion] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [linkError, setLinkError] = useState(false);
   const sending = useRef(false);
+  const revealing = useRef(false);
   const history = useRef<ComponentRef<typeof ScrollView>>(null);
   const progress = useRef(new Animated.Value(0)).current;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const editingTrip = useRef(false);
+  const request = useRef<AbortController | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; request.current?.abort(); };
+  }, []);
   useEffect(() => {
     const shown = Keyboard.addListener('keyboardDidShow', () => {
       if (input.current?.isFocused()) {
@@ -27,7 +36,7 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
     const hidden = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => {
       if (editingTrip.current) {
         editingTrip.current = false;
-        if (!sending.current) setExpanded(false);
+        if (!sending.current && !revealing.current) setExpanded(false);
       }
     });
     return () => { shown.remove(); hidden.remove(); };
@@ -47,17 +56,36 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
     outputRange: [120, Math.max(120, availableHeight / 2)],
   });
   const latest = turns[turns.length - 1];
+  const typing = !!latest && visibleCharacters < latest.answer.length;
+  revealing.current = typing;
+  const unavailable = busy || typing;
+
+  useEffect(() => {
+    if (!latest?.answer) return;
+    const timer = setInterval(() => {
+      setVisibleCharacters(count => {
+        const next = Math.min(count + 3, latest.answer.length);
+        if (next === latest.answer.length) clearInterval(timer);
+        return next;
+      });
+    }, 20);
+    return () => clearInterval(timer);
+  }, [latest]);
 
   function respond(turn: Turn) {
+    if (!mounted.current) return;
+    setVisibleCharacters(0);
+    setPendingQuestion('');
     setTurns(previous => [...previous, turn]);
-    onDestination(turn.place ?? null);
+    if (turn.place) onDestination(turn.place);
   }
 
   async function send(message = draft, chosen?: Destination) {
     const question = message.trim();
-    if (!question || sending.current) return;
+    if (!question || sending.current || typing) return;
     sending.current = true;
     setBusy(true);
+    setPendingQuestion(question);
     setDraft('');
     setLinkError(false);
     setExpanded(true);
@@ -70,12 +98,13 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
         return;
       }
       const controller = new AbortController();
+      request.current = controller;
       const timer = setTimeout(() => controller.abort(), 24000);
       let guidance: { answer: string; destination: string };
       try {
         const response = await fetch('https://orientacion-bogota-production.up.railway.app/chat', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question, previous: turns.slice(-2).map(({ question, answer }) => ({ question, answer })) }),
+          body: JSON.stringify({ question, previous: turns.slice(-20).map(({ question, answer }) => ({ question, answer })) }),
           signal: controller.signal,
         });
         if (response.status === 429) {
@@ -85,7 +114,8 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
         if (!response.ok) throw new Error('unavailable');
         guidance = await response.json();
         if (typeof guidance.answer !== 'string' || typeof guidance.destination !== 'string') throw new Error('invalid response');
-      } finally { clearTimeout(timer); }
+      } finally { clearTimeout(timer); request.current = null; }
+      if (!mounted.current) return;
       const text = guidance.destination;
       if (!text) {
         respond({ question, answer: guidance.answer });
@@ -110,7 +140,7 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
       respond({ question, answer: 'No pude conectar con el asistente. Vuelve a intentarlo en un momento.' });
     } finally {
       sending.current = false;
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -125,7 +155,7 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
         <Text accessibilityRole="header" style={styles.title}>Planea tu viaje</Text>
         {(expanded || busy || turns.length > 0) && <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
           onPress={() => { editingTrip.current = false; if (expanded) Keyboard.dismiss(); setExpanded(!expanded); }} style={styles.textButton}>
-          <Text style={styles.secondary}>{expanded ? 'Ocultar chat' : busy ? 'Ver chat' : 'Ver respuesta'}</Text>
+          <Text style={styles.secondary}>{expanded ? 'Ocultar chat' : 'Ver chat'}</Text>
         </Pressable>}
       </View>
       <View style={styles.composer}>
@@ -134,32 +164,33 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
           placeholderTextColor={colors.muted} style={styles.input} returnKeyType="send"
           onSubmitEditing={() => send()} onFocus={() => { editingTrip.current = true; setExpanded(true); }} />
         <Pressable accessibilityRole="button" accessibilityLabel="Enviar mensaje"
-          accessibilityState={{ disabled: busy || !draft.trim(), busy }} disabled={busy || !draft.trim()}
+          accessibilityState={{ disabled: unavailable || !draft.trim(), busy: unavailable }} disabled={unavailable || !draft.trim()}
           onPress={() => send()} style={[styles.send, !draft.trim() && !busy && styles.inactive]}>
-          {busy ? <ActivityIndicator color={colors.paper} /> : <Text style={styles.sendText}>Enviar</Text>}
+          {unavailable ? <ActivityIndicator color={colors.paper} /> : <Text style={styles.sendText}>Enviar</Text>}
         </Pressable>
       </View>
       {busy && expanded && <Text accessibilityLiveRegion="polite" style={styles.secondary}>Buscando una respuesta…</Text>}
-      {expanded && turns.length > 0 &&
-        <ScrollView ref={history} style={{ flex: 1 }}
+      {(turns.length > 0 || pendingQuestion) &&
+        <ScrollView ref={history} style={{ flex: 1, display: expanded ? 'flex' : 'none' }}
           keyboardShouldPersistTaps="handled" contentContainerStyle={styles.history}
           onContentSizeChange={() => history.current?.scrollToEnd({ animated: false })}>
           {turns.map((turn, i) => (
             <View key={i} style={styles.exchange}>
               <Text style={styles.question}>{turn.question}</Text>
-              <Text accessibilityLiveRegion="polite" style={styles.answer}>{turn.answer}</Text>
-              {turn === latest && turn.choices?.map((choice, index) => (
-                <Pressable key={index} accessibilityRole="button" disabled={busy} style={styles.choice}
+              <Text style={styles.answer}>{turn === latest ? turn.answer.slice(0, visibleCharacters) : turn.answer}</Text>
+              {turn === latest && !typing && turn.choices?.map((choice, index) => (
+                <Pressable key={index} accessibilityRole="button" disabled={unavailable} style={styles.choice}
                   onPress={() => send(choice.name, choice)}>
                   <Text style={styles.actionLabel}>{index + 1}. {choice.name}{choice.corridor ? ' · ' + choice.corridor : ''}</Text>
                 </Pressable>
               ))}
-              {turn === latest && turn.place &&
+              {turn === latest && !typing && turn.place &&
                 <Pressable accessibilityRole="link" style={styles.choice} onPress={() => directions(turn.place!)}>
                   <Text style={styles.actionLabel}>Ver viaje en Google Maps</Text>
                 </Pressable>}
             </View>
           ))}
+          {!!pendingQuestion && <Text style={styles.question}>{pendingQuestion}</Text>}
           {linkError && <Text accessibilityRole="alert" style={styles.answer}>No se pudo abrir Google Maps. Vuelve a intentarlo.</Text>}
         </ScrollView>}
     </Animated.View>

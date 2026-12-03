@@ -6,7 +6,7 @@ import { auth, lastEmailKey } from '../services/auth';
 import { colors, typography } from '../theme';
 
 export function LoginScreen() {
-  const [mode, setMode] = useState<'login' | 'signup' | 'reset'>('login');
+  const [mode, setMode] = useState<'login' | 'signup' | 'reset' | 'verify'>('login');
   const [notice, setNotice] = useState('');
   const edited = useRef(false);
   useEffect(() => {
@@ -42,7 +42,7 @@ export function LoginScreen() {
       emailInput.current?.focus();
       return;
     }
-    if (mode !== 'reset' && !password) {
+    if ((mode === 'login' || mode === 'signup') && !password) {
       setError('Escribe tu contraseña.');
       passwordInput.current?.focus();
       return;
@@ -61,6 +61,17 @@ export function LoginScreen() {
     setError('');
     setNotice('');
     try {
+      if (mode === 'verify') {
+        const result = await auth.resend({ type: 'signup', email: address });
+        if (result.error?.status === 429) {
+          setError('Espera un momento antes de pedir otro enlace.');
+        } else if (result.error) {
+          throw result.error;
+        } else {
+          setNotice('Si el correo está pendiente de verificar, recibirás un enlace. Revisa también el correo no deseado.');
+        }
+        return;
+      }
       if (mode === 'reset') {
         const result = await auth.resetPasswordForEmail(address);
         if (result.error) throw result.error;
@@ -71,19 +82,25 @@ export function LoginScreen() {
         const result = await auth.signUp({ email: address, password });
         if (result.error) throw result.error;
         if (!result.data.session) {
-          switchMode('login');
-          setNotice('Revisa tu correo para confirmar tu cuenta antes de entrar.');
+          switchMode('verify');
+          setNotice('Revisa tu correo y abre el enlace de confirmación. Después, vuelve a iniciar sesión.');
         }
         return;
       }
       const result = await auth.signInWithPassword({ email: address, password });
+      if (result.error?.code === 'email_not_confirmed') {
+        switchMode('verify');
+        setNotice('Tu correo está pendiente de confirmar. Abre el enlace que recibiste o solicita otro.');
+        return;
+      }
       if (result.error) {
         setError(result.error.code === 'invalid_credentials'
           ? 'Revisa el correo y la contraseña.'
           : 'No se pudo iniciar sesión. Inténtalo de nuevo.');
       }
     } catch {
-      setError(mode === 'reset' ? 'No se pudo solicitar el correo. Inténtalo más tarde.'
+      setError(mode === 'verify' ? 'No se pudo solicitar otro enlace. Inténtalo más tarde.'
+        : mode === 'reset' ? 'No se pudo solicitar el correo. Inténtalo más tarde.'
         : mode === 'signup' ? 'No se pudo completar el registro. Revisa los datos e inténtalo más tarde.'
         : 'Revisa tu conexión e inténtalo de nuevo.');
     } finally {
@@ -92,19 +109,21 @@ export function LoginScreen() {
     }
   }
 
+  const emailOnly = mode === 'reset' || mode === 'verify';
+
   return (
     <View style={styles.form}>
-      <Text accessibilityRole="header" style={typography.title}>{mode === 'login' ? 'Iniciar sesión' : mode === 'signup' ? 'Crear cuenta' : 'Recuperar contraseña'}</Text>
-      <Text style={[typography.body, styles.description]}>{mode === 'reset' ? 'Escribe tu correo para solicitar el enlace de restablecimiento.' : mode === 'signup' ? 'Regístrate con tu correo y una contraseña de al menos ocho caracteres.' : 'Usa el correo asociado a tu cuenta.'}</Text>
+      <Text accessibilityRole="header" style={typography.title}>{mode === 'login' ? 'Iniciar sesión' : mode === 'signup' ? 'Crear cuenta' : mode === 'verify' ? 'Verifica tu correo' : 'Recuperar contraseña'}</Text>
+      <Text style={[typography.body, styles.description]}>{mode === 'verify' ? 'Puedes solicitar un nuevo enlace de confirmación.' : mode === 'reset' ? 'Escribe tu correo para solicitar el enlace de restablecimiento.' : mode === 'signup' ? 'Regístrate con tu correo y una contraseña de al menos ocho caracteres.' : 'Usa el correo asociado a tu cuenta.'}</Text>
       <Text style={typography.label}>Correo electrónico</Text>
       <TextInput ref={emailInput} accessibilityLabel="Correo electrónico" autoComplete="email"
-        autoCapitalize="none" autoCorrect={false} keyboardType="email-address" returnKeyType={mode === 'reset' ? 'send' : 'next'}
+        autoCapitalize="none" autoCorrect={false} keyboardType="email-address" returnKeyType={emailOnly ? 'send' : 'next'}
         placeholder="nombre@ejemplo.com" placeholderTextColor={colors.muted}
         value={email} onChangeText={value => { edited.current = true; setEmail(value); setError(''); setNotice(''); }}
         editable={!loading} onFocus={() => setFocused('email')} onBlur={() => setFocused('')}
-        onSubmitEditing={() => mode === 'reset' ? submit() : passwordInput.current?.focus()}
+        onSubmitEditing={() => emailOnly ? submit() : passwordInput.current?.focus()}
         style={[styles.field, styles.email, focused === 'email' && styles.focused]} />
-      {mode !== 'reset' && <><Text style={typography.label}>Contraseña</Text>
+      {!emailOnly && <><Text style={typography.label}>Contraseña</Text>
       <View style={[styles.field, styles.passwordRow, focused === 'password' && styles.focused]}>
         <TextInput ref={passwordInput} accessibilityLabel="Contraseña" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
           secureTextEntry={!visible} autoCorrect={false} autoCapitalize="none" returnKeyType="go"
@@ -118,7 +137,10 @@ export function LoginScreen() {
       </View></>}
       {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[typography.error, styles.feedback]}>{error}</Text> : null}
       {notice ? <Text accessibilityLiveRegion="polite" style={[typography.body, styles.feedback]}>{notice}</Text> : null}
-      <View style={styles.action}><ActionButton label={mode === 'login' ? 'Entrar' : mode === 'reset' ? 'Enviar enlace' : 'Crear cuenta'} loading={loading} onPress={submit} /></View>
+      <View style={styles.action}><ActionButton label={mode === 'login' ? 'Entrar' : mode === 'reset' ? 'Enviar enlace' : mode === 'verify' ? 'Reenviar enlace' : 'Crear cuenta'} loading={loading} onPress={submit} /></View>
+      {mode === 'login' && <Pressable accessibilityRole="button" disabled={loading} style={styles.toggle} onPress={() => switchMode('verify')}>
+        <Text style={styles.toggleText}>Reenviar confirmación de correo</Text>
+      </Pressable>}
       {mode === 'login' && <Pressable accessibilityRole="button" disabled={loading} style={styles.toggle} onPress={() => switchMode('reset')}>
         <Text style={styles.toggleText}>Olvidé mi contraseña</Text>
       </Pressable>}

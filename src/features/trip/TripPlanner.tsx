@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, Animated, Easing, Keyboard, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors } from '../../theme';
-import { followUpChoice, isStreetAddress, loadStations, stationMatches, transitUrl, type Destination } from './destinations';
+import { auth } from '../../services/auth';
+import { followUpChoice, isStreetAddress, loadStations, stationMatches, type Destination } from './destinations';
 
-type Turn = { question: string; answer: string; place?: Destination; choices?: Destination[] };
-type Props = { availableHeight: number; onDestination: (place: Destination | null) => void };
+import type { TripLeg } from '../../services/transit';
 
-export function TripPlanner({ availableHeight, onDestination }: Props) {
+type Turn = { question: string; answer: string; place?: Destination; choices?: Destination[]; itinerary?: TripLeg[] };
+type Props = { userId: string; availableHeight: number; onDestination: (place: Destination | null) => void; onStartTrip: (legs: TripLeg[]) => void };
+
+export function TripPlanner({ userId, availableHeight, onDestination, onStartTrip }: Props) {
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
   const [visibleCharacters, setVisibleCharacters] = useState(0);
   const [pendingQuestion, setPendingQuestion] = useState('');
   const [expanded, setExpanded] = useState(false);
-  const [linkError, setLinkError] = useState(false);
   const sending = useRef(false);
   const revealing = useRef(false);
   const history = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -87,7 +89,6 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
     setBusy(true);
     setPendingQuestion(question);
     setDraft('');
-    setLinkError(false);
     setExpanded(true);
     editingTrip.current = false;
     Keyboard.dismiss();
@@ -97,16 +98,26 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
         respond({ question, answer: `Marqué ${selected.name} en el mapa.`, place: selected });
         return;
       }
+      const { data, error } = await auth.getSession();
+      if (!mounted.current) return;
+      if (error || !data.session?.access_token || data.session.user.id !== userId) {
+        respond({ question, answer: 'Tu sesión no está disponible. Vuelve a iniciar sesión.' });
+        return;
+      }
       const controller = new AbortController();
       request.current = controller;
       const timer = setTimeout(() => controller.abort(), 24000);
-      let guidance: { answer: string; destination: string };
+      let guidance: { answer: string; destination: string; itinerary?: TripLeg[] };
       try {
         const response = await fetch('https://orientacion-bogota-production.up.railway.app/chat', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + data.session.access_token },
           body: JSON.stringify({ question, previous: turns.slice(-20).map(({ question, answer }) => ({ question, answer })) }),
           signal: controller.signal,
         });
+        if (response.status === 401) {
+          respond({ question, answer: 'Tu sesión ya no es válida. Vuelve a iniciar sesión.' });
+          return;
+        }
         if (response.status === 429) {
           respond({ question, answer: 'Se alcanzó el límite temporal de consultas. Inténtalo más tarde.' });
           return;
@@ -116,6 +127,13 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
         if (typeof guidance.answer !== 'string' || typeof guidance.destination !== 'string') throw new Error('invalid response');
       } finally { clearTimeout(timer); request.current = null; }
       if (!mounted.current) return;
+      const legs = guidance.itinerary;
+      if (legs?.length && legs.every(leg => leg.routeId && leg.stops?.length >= 2)) {
+        const lastLeg = legs[legs.length - 1];
+        const stop = lastLeg.stops[lastLeg.stops.length - 1];
+        respond({ question, answer: guidance.answer, itinerary: legs, place: { name: stop.name, coordinate: stop } });
+        return;
+      }
       const text = guidance.destination;
       if (!text) {
         respond({ question, answer: guidance.answer });
@@ -144,10 +162,6 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
     }
   }
 
-  async function directions(place: Destination) {
-    setLinkError(false);
-    try { await Linking.openURL(transitUrl(place)); } catch { setLinkError(true); }
-  }
 
   return (
     <Animated.View style={[styles.panel, { height: panelHeight }]}>
@@ -184,14 +198,19 @@ export function TripPlanner({ availableHeight, onDestination }: Props) {
                   <Text style={styles.actionLabel}>{index + 1}. {choice.name}{choice.corridor ? ' · ' + choice.corridor : ''}</Text>
                 </Pressable>
               ))}
-              {turn === latest && !typing && turn.place &&
-                <Pressable accessibilityRole="link" style={styles.choice} onPress={() => directions(turn.place!)}>
-                  <Text style={styles.actionLabel}>Ver viaje en Google Maps</Text>
-                </Pressable>}
+              {turn === latest && !typing && !busy && turn.itinerary && (
+                <Pressable accessibilityRole="button" style={styles.choice} onPress={() => {
+                  editingTrip.current = false;
+                  Keyboard.dismiss();
+                  setExpanded(false);
+                  onStartTrip(turn.itinerary!);
+                }}>
+                  <Text style={styles.actionLabel}>Comenzar viaje</Text>
+                </Pressable>
+              )}
             </View>
           ))}
           {!!pendingQuestion && <Text style={styles.question}>{pendingQuestion}</Text>}
-          {linkError && <Text accessibilityRole="alert" style={styles.answer}>No se pudo abrir Google Maps. Vuelve a intentarlo.</Text>}
         </ScrollView>}
     </Animated.View>
   );

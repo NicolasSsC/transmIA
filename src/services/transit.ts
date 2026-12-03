@@ -4,6 +4,7 @@ export const transitApiUrl = (process.env.EXPO_PUBLIC_TRANSIT_API_URL
 export type TransitResponse<T> = { data: T; stale: boolean; retrievedAt: number; feedTimestamp: number | null };
 export type Station = { id: string; name: string; latitude: number; longitude: number; distanceMeters?: number };
 export type Route = { id: string; shortName: string; longName: string; stations: string[] };
+export type TripLeg = { routeId: string; service: string; stops: Station[] };
 export type Vehicle = { id: string; label: string; lat: number; lon: number; timestamp: number; stale: boolean };
 export type Shapes = { features: { properties: { shapeId: string }; geometry: { coordinates: number[][] } }[] };
 

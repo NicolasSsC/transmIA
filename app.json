@@ -4,7 +4,18 @@
     "slug": "taller-movil",
     "version": "0.1.0",
     "userInterfaceStyle": "light",
-    "platforms": ["android", "ios"],
-    "android": { "softwareKeyboardLayoutMode": "resize" }
+    "platforms": [
+      "android",
+      "ios"
+    ],
+    "android": {
+      "package": "com.transmia.app",
+      "softwareKeyboardLayoutMode": "resize"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "06624288-edaa-4fe7-a738-3c85d3f774a7"
+      }
+    }
   }
 }

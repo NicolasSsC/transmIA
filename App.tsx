@@ -10,13 +10,13 @@ import * as SecureStore from 'expo-secure-store';
 import { colors } from './src/theme';
 
 export default function App() {
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [accountOpen, setAccountOpen] = useState(false);
   useEffect(() => {
     if (!auth) return;
     const client = auth;
     const { data } = client.onAuthStateChange((event, current) => {
-      setSession(current);
+      setSession(current?.user.id && current.access_token ? current : null);
       if (event === 'SIGNED_IN' && current?.user.email) {
         void SecureStore.setItemAsync(lastEmailKey, current.user.email).catch(() => {});
       }
@@ -39,7 +39,8 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={styles.page}>
         <StatusBar barStyle="dark-content" />
-        <MapScreen signedIn={Boolean(session)} onAccount={() => setAccountOpen(true)} />
+        <MapScreen userId={session?.user.id} checkingSession={session === undefined}
+          onAccount={() => setAccountOpen(true)} />
         <Modal visible={accountOpen} animationType="slide" onRequestClose={() => setAccountOpen(false)}>
           <SafeAreaView style={styles.page}>
             <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -51,7 +52,8 @@ export default function App() {
                     </Pressable>
                   </View>
                   <View style={styles.content}>
-                    {session ? <HomeScreen email={session.user.email} /> : <LoginScreen />}
+                    {session === undefined ? <Text>Comprobando sesión…</Text>
+                      : session ? <HomeScreen email={session.user.email} /> : <LoginScreen />}
                   </View>
                 </View>
               </ScrollView>

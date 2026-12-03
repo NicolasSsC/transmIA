@@ -48,13 +48,6 @@ export function followUpChoice(text: string, options: Destination[]) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-export function transitUrl(place: Destination) {
-  const value = place.coordinate
-    ? `${place.coordinate.latitude},${place.coordinate.longitude}`
-    : `${place.name}, Bogotá, Colombia`;
-  return 'https://www.google.com/maps/dir/?api=1&travelmode=transit&destination=' + encodeURIComponent(value);
-}
-
 export async function loadStations(): Promise<Destination[]> {
   const result = await getTransit<Station[]>('stations');
   return result.data.map(station => ({

@@ -20,6 +20,19 @@ El primer arranque instala las dependencias con la versión de pnpm del proyecto
 
 Abre el proyecto con Expo Go compatible con SDK 58 o una compilación de desarrollo. El mapa necesita conexión a internet para cargar la cartografía. En un teléfono Android con una compilación propia, habilita Maps SDK for Android en Google Cloud, restringe la clave al paquete Android y al certificado de firma y define `GOOGLE_MAPS_ANDROID_API_KEY` antes de compilar. En iOS se usa Apple Maps. La clave de Android se aplica desde `app.config.js`.
 
+## APK de prueba para Android
+
+El perfil `preview` de EAS Build genera un APK firmado para instalar directamente en Android. Desde el proyecto:
+
+```powershell
+pnpm dlx eas-cli@latest login
+pnpm dlx eas-cli@latest build --platform android --profile preview
+```
+
+En el primer uso vincula el proyecto a tu cuenta de Expo y crea o selecciona la credencial de firma de Android. El identificador de la aplicación es `com.transmia.app`. Para el mapa, habilita Maps SDK for Android y configura `GOOGLE_MAPS_ANDROID_API_KEY` en el entorno `preview` de EAS. Restringe la clave a Maps SDK for Android y al paquete y la huella SHA-1 de la credencial que firma ese APK. Cuando termines de configurar la clave, vuelve a compilar para incluirla en el APK.
+
+EAS proporciona un enlace para descargar el APK. La app instalada funciona sin Expo abierto en el PC. Sigue usando internet para el mapa, el inicio de sesión y las consultas.
+
 ## Cuenta y backend
 
 El botón «Iniciar sesión» abre el formulario. El acceso requiere un usuario confirmado en el servicio de autenticación. Al entrar o salir, el formulario se cierra y se conserva la vista del mapa. La sesión se conserva en el almacenamiento protegido del teléfono hasta cerrar sesión o hasta que el servidor la invalide. La pantalla de acceso recuerda el último correo utilizado.

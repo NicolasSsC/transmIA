@@ -1,5 +1,11 @@
 # API TransMilenio
 
+API pública configurada en la app: `https://transmilenio-api-production.up.railway.app`.
+
+El mapa carga estaciones y rutas, permite seleccionar una ruta para ver sus trazados y buses, y consulta vehículos cada 30 segundos mientras la app está activa. El chat consulta el mismo catálogo de estaciones. Las posiciones atrasadas se identifican en pantalla.
+
+El primer despliegue de `transmilenio-api` usa la imagen `node:22-alpine` y lleva `server.mjs` y `service.mjs` codificados dentro del comando de inicio de Railway. Esto permitió desplegar con el acceso de escritura a GitHub bloqueado. Para actualizar ese despliegue hay que regenerar su comando con los archivos nuevos, o conectar el repositorio cuando se habilite el acceso y restablecer `node server.mjs` con raíz `/backend/transmilenio` y su Dockerfile. Los pushes a GitHub todavía no actualizan este servicio.
+
 Ejecuta `pnpm backend` desde la raíz del proyecto con Node 22.13 o superior. Escucha en el puerto 3001. No necesita dependencias adicionales ni claves para consultar los datos públicos.
 
 ## Consultas
